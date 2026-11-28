@@ -27,6 +27,16 @@ export function setBeatStatus(beats, id, status) {
   return beats.map((b) => (b.id === id ? { ...b, status: BEAT_STATUSES.includes(status) ? status : b.status } : b));
 }
 
+/** Edits a beat's title/act/summary in place — id, status, and outline order are preserved. */
+export function updateBeat(beats, id, patch) {
+  return beats.map((b) => (b.id === id ? {
+    ...b,
+    title: patch.title !== undefined ? String(patch.title ?? "") : b.title,
+    act: patch.act !== undefined ? String(patch.act ?? "") : b.act,
+    summary: patch.summary !== undefined ? String(patch.summary ?? "") : b.summary,
+  } : b));
+}
+
 export function moveBeat(beats, id, delta) {
   const i = beats.findIndex((b) => b.id === id);
   const j = i + delta;
@@ -116,6 +126,17 @@ export function removeEdge(graph, id) {
   return { nodes: graph.nodes, edges: graph.edges.filter((e) => e.id !== id) };
 }
 
+/** Edits an edge's label in place — id and endpoints are preserved. */
+export function updateEdge(graph, id, patch) {
+  return {
+    nodes: graph.nodes,
+    edges: graph.edges.map((e) => (e.id === id ? {
+      ...e,
+      label: patch.label !== undefined ? String(patch.label ?? "") : e.label,
+    } : e)),
+  };
+}
+
 // ---------- Random tables ----------
 // Table: { id, name, sides, description, entries: [{minRoll, maxRoll, text}] }
 
@@ -128,6 +149,28 @@ export function buildTable({ name, sides, description = "", texts = [] }) {
 
 export function setTableTexts(table, texts) {
   return { ...table, entries: entriesFor(table.sides, texts.filter((t) => String(t).trim() !== "")) };
+}
+
+/**
+ * Edits a table's name / die size / description in place — id and entry
+ * texts are preserved. When the die changes, entry ranges are rebuilt from
+ * the entry texts with entriesFor (the same re-split entry-save and table
+ * creation use): ranges stay contiguous over 1..newSides, and — exactly as
+ * when saving more entry lines than a die has faces — entries beyond the
+ * new die size are dropped. An unchanged die leaves the entries untouched.
+ */
+export function updateTable(table, patch) {
+  const next = {
+    ...table,
+    name: patch.name !== undefined ? String(patch.name ?? "") : table.name,
+    description: patch.description !== undefined ? String(patch.description ?? "") : table.description,
+  };
+  const sides = patch.sides !== undefined ? Number(patch.sides) : NaN;
+  if (Number.isFinite(sides) && sides > 0 && sides !== table.sides) {
+    next.sides = sides;
+    next.entries = entriesFor(sides, table.entries.map((e) => e.text));
+  }
+  return next;
 }
 
 /** Rolls on a table: { roll, entry } — entry is null for an empty table. */

@@ -104,6 +104,53 @@ export async function createItemFromCard(card) {
   return item;
 }
 
+/**
+ * Builds the embedded-Item creation data for a hand-made loot item (Loot
+ * tab's manual create). Same flags shape ideaToLoot uses ({ body, tags,
+ * source }) plus the fields normalizeItem reads back from flags — rarity,
+ * charges, requiresAttunement — and source: "manual" as the own/manual
+ * marker. GM-only ownership is explicit in the data; the item also lands
+ * on the party stash actor, which is itself GM-only. `itemType` comes
+ * from pickItemType() at the call site (kept a parameter so this stays
+ * pure and headless-testable).
+ */
+export function manualItemData({ name = "", body = "", rarity = "", charges = "", requiresAttunement = false } = {}, itemType) {
+  return {
+    name: String(name ?? "").trim() || "Unnamed item",
+    type: itemType,
+    ownership: { ...GM_ONLY },
+    flags: {
+      [MOD]: {
+        body: String(body ?? ""),
+        tags: "",
+        source: "manual",
+        rarity: String(rarity ?? "").trim(),
+        charges: String(charges ?? "").trim(),
+        requiresAttunement: Boolean(requiresAttunement),
+        attuned: false,
+      },
+    },
+  };
+}
+
+/**
+ * Builds the update object for editing an existing native loot item
+ * (Loot tab). Name goes on the document itself; rarity/charges go in the
+ * module flags shape normalizeItem reads back (the same flags
+ * manualItemData writes at creation), as flat dot-path keys for a single
+ * Item.update() call — the same document-write family itemAttune uses
+ * with setFlag. Ownership is deliberately absent from the update:
+ * editing never changes who can see the item. Blank rarity/charges
+ * clear the flag values. Pure and headless-testable.
+ */
+export function itemEditData({ name = "", rarity = "", charges = "" } = {}) {
+  return {
+    name: String(name ?? "").trim() || "Unnamed item",
+    [`flags.${MOD}.rarity`]: String(rarity ?? "").trim(),
+    [`flags.${MOD}.charges`]: String(charges ?? "").trim(),
+  };
+}
+
 /** Creates a native GM-only RollTable from a stored module table. */
 export async function exportRollTable(table) {
   const folder = await ensureFolder("RollTable");

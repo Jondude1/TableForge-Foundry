@@ -35,6 +35,57 @@ export const VIBES = ["Darker", "Funnier", "Mysterious", "Tied to the main plot"
 
 export const mkCard = (title, body, tags = "") => ({ key: uid("c"), title, body, tags, pinned: false });
 
+// ---------- Manual cards (no AI, no generation) ----------
+// A manual card carries exactly the generated card shape, plus the source
+// markers: isOwn (the ideas-bank convention) and source: "manual". The
+// type-specific fields of each card type live in the body's labeled lines
+// (see SHAPE), so the manual form scaffolds the body with those labels.
+
+export const BODY_TEMPLATES = {
+  NPC: ["Role", "Look", "Personality", "Wants", "Secret", "Voice/mannerism", "Hook"],
+  EVENT: ["Trigger", "What happens", "Stakes", "Complication", "Possible outcomes"],
+  LOCATION: ["Type", "First impression", "Notable features", "Who's here", "Secret", "Hooks"],
+  DUNGEON_ROOM: ["Read-aloud", "Contents", "Threat or trap", "Treasure", "Exits", "Twist"],
+  MAGIC_ITEM: ["Rarity", "Attunement", "Appearance", "Properties", "Quirk", "History"],
+  STORY_BEAT: ["What happens", "Why it matters", "Connects to", "Foreshadowing", "Player choice"],
+  NOTE: [],
+};
+
+/** The blank labeled-line scaffold for a manual card of this type ("" for NOTE). */
+export const manualCardTemplate = (type) => (BODY_TEMPLATES[asType(type)] ?? []).map((l) => `${l}: `).join("\n");
+
+/** Builds a card from the manual form's fields. Body is used exactly as typed. */
+export function manualCard(type, { title = "", body = "", tags = "" } = {}) {
+  const t = asType(type);
+  const card = mkCard(
+    String(title ?? "").trim() || `Untitled ${IDEA_TYPES[t].singular}`,
+    String(body ?? "").trim(),
+    String(tags ?? "").trim(),
+  );
+  return { ...card, type: t, isOwn: true, source: "manual" };
+}
+
+/**
+ * Applies an edit to one card in the list, preserving its key, pin state,
+ * type and source markers. If title/body/tags actually changed on a card
+ * that was already saved to the world, savedName is cleared — the world
+ * document no longer matches, and the card may be saved again as an
+ * updated document. Returns a new array; other cards are untouched.
+ */
+export function updateCard(cards, key, patch = {}) {
+  return cards.map((c) => {
+    if (c.key !== key) return c;
+    const next = { ...c };
+    for (const f of ["title", "body", "tags"]) {
+      if (patch[f] !== undefined) next[f] = String(patch[f] ?? "").trim();
+    }
+    if (!next.title) next.title = c.title;
+    const changed = next.title !== c.title || next.body !== c.body || next.tags !== c.tags;
+    if (changed && next.savedName) delete next.savedName;
+    return next;
+  });
+}
+
 // ---------- Campaign context (donor: describe(ctx)) ----------
 
 export function describeContext(ctx) {

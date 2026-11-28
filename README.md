@@ -5,11 +5,18 @@ A GM's session-prep forge, ported from the TableForge app to a Foundry VTT
 
 - **Forge** — generate NPCs, events, locations, dungeon rooms, magic items and
   story beats. Steer with free text + vibe chips, pin the keepers, regenerate
-  the rest, reroll single cards, flesh out an idea you already have. Saving a
-  card creates it in the world (journal or item) and files it in the Ideas bank.
+  the rest, reroll single cards, flesh out an idea you already have. Or skip
+  generation entirely: **create any card manually** from a blank form (the
+  same labeled fields a generated card uses), and **edit any card** — yours
+  or generated — before saving. Manual cards are marked as yours and behave
+  identically everywhere else. Saving a card creates it in the world
+  (journal or item) and files it in the Ideas bank, where entries can also
+  be edited by hand.
 - **Tables** — build your own random tables (d4–d100) with manual or generated
   entries, roll on them, keep a roll log, use the quick dice tray, and export
-  any table as a native Foundry RollTable.
+  any table as a native Foundry RollTable. Existing tables can be edited by
+  hand too — name, description, and even the die (entry ranges re-split
+  evenly over the new die).
 - **Story** — a campaign note plus a beat outline grouped by act, with
   Planned / In play / Done statuses, "suggest next beats" and "fill the gap".
 - **Ideas** — the saved-ideas bank: search, filter, favorite, mark used, and
@@ -21,6 +28,10 @@ A GM's session-prep forge, ported from the TableForge app to a Foundry VTT
   4 squares", and exports to a real Foundry **Scene** with a notes journal.
 - **Loot** — a party loot sheet over the world's real actors and items:
   rarity, charges, attunement tracking (3-item limit), and a party stash.
+  You can also **create an item by hand** (name, rarity, charges,
+  attunement, notes) — it lands in the party stash as a real Foundry item,
+  GM-only like everything else the module creates — and **edit any existing
+  item's name, rarity, and charges** right in the list.
 
 ## GM-only by design
 

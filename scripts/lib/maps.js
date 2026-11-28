@@ -130,6 +130,22 @@ export function parseMapEdit(raw, map) {
   return { summary: String(json.summary ?? "").trim(), features: feats, terrain: paints, removeIds };
 }
 
+/**
+ * Edits a placed feature's name/description, returning a NEW map object
+ * (input untouched). A blank name keeps the existing one; the description
+ * may be cleared. Id, position, size, and other fields are preserved.
+ */
+export function updateFeature(map, id, patch) {
+  const next = structuredClone(map);
+  const f = next.features.find((x) => x.id === id);
+  if (f) {
+    const name = patch.name !== undefined ? String(patch.name ?? "").trim() : "";
+    if (name) f.name = name;
+    if (patch.description !== undefined) f.description = String(patch.description ?? "");
+  }
+  return next;
+}
+
 /** Applies a parsed edit to a map, returning a NEW map object (input untouched). */
 export function applyMapEdit(map, edit) {
   const next = structuredClone(map);

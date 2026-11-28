@@ -7,10 +7,11 @@ import {
   GENERATABLE, IDEA_TYPES, VIBES, BEAT_STATUS,
   forgePrompt, fleshPrompt, nextBeatsPrompt, fillGapPrompt, tableEntriesPrompt,
   parseCards, cardsToEntries, offlineCards, offlineFleshOut, offlineTableEntries,
+  manualCard, manualCardTemplate, updateCard,
 } from "./lib/generators.js";
 import { aiComplete, aiReady } from "./lib/ai.js";
 import { DICE, defaultCount, rangeLabel } from "./lib/dice.js";
-import { TERRAINS, terrainByCode, rarityColor } from "./lib/terrains.js";
+import { TERRAINS, RARITIES, terrainByCode, rarityColor } from "./lib/terrains.js";
 import * as S from "./lib/store.js";
 import * as M from "./lib/maps.js";
 import {
@@ -18,6 +19,7 @@ import {
   createJournalDoc, createJournalFromCard, createItemFromCard, exportRollTable,
   postTableRoll, gmWhisperIds, bodyToHtml,
   buildLootData, createStashActor, transferItem, ensureFolder, pickItemType,
+  manualItemData, itemEditData,
 } from "./lib/foundry.js";
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
@@ -43,22 +45,30 @@ export class TableForgeApp extends HandlebarsApplicationMixin(ApplicationV2) {
       forgeType: this.onForgeType, vibe: this.onVibe, forgeCount: this.onForgeCount,
       generate: this.onGenerate, rerollCard: this.onRerollCard, pinCard: this.onPinCard,
       saveCard: this.onSaveCard, fleshOut: this.onFleshOut,
+      cardCreate: this.onCardCreate, cardEdit: this.onCardEdit,
+      cardEditSave: this.onCardEditSave, cardEditCancel: this.onCardEditCancel,
       tableNew: this.onTableNew, tableSelect: this.onTableSelect, tableSaveEntries: this.onTableSaveEntries,
       tableGenEntries: this.onTableGenEntries, tableRoll: this.onTableRoll, tableDelete: this.onTableDelete,
       tableExport: this.onTableExport, tray: this.onTray,
+      tableEdit: this.onTableEdit, tableEditSave: this.onTableEditSave, tableEditCancel: this.onTableEditCancel,
       campaignSave: this.onCampaignSave, beatAdd: this.onBeatAdd, beatUp: this.onBeatUp,
       beatDown: this.onBeatDown, beatDelete: this.onBeatDelete, beatSuggest: this.onBeatSuggest,
+      beatEdit: this.onBeatEdit, beatEditSave: this.onBeatEditSave, beatEditCancel: this.onBeatEditCancel,
       beatGap: this.onBeatGap, pendingAdd: this.onPendingAdd, pendingDismiss: this.onPendingDismiss,
       ideaAdd: this.onIdeaAdd, ideaFav: this.onIdeaFav, ideaUsed: this.onIdeaUsed, ideaDelete: this.onIdeaDelete,
+      ideaEdit: this.onIdeaEdit, ideaEditSave: this.onIdeaEditSave, ideaEditCancel: this.onIdeaEditCancel,
       ideaToBeat: this.onIdeaToBeat, ideaToConcept: this.onIdeaToConcept, ideaToLoot: this.onIdeaToLoot,
       ideaToJournal: this.onIdeaToJournal,
       nodeAdd: this.onNodeAdd, nodeSave: this.onNodeSave, nodeDelete: this.onNodeDelete,
       edgeAdd: this.onEdgeAdd, edgeDelete: this.onEdgeDelete,
+      edgeEdit: this.onEdgeEdit, edgeEditSave: this.onEdgeEditSave, edgeEditCancel: this.onEdgeEditCancel,
       mapNew: this.onMapNew, mapSelect: this.onMapSelect, mapDelete: this.onMapDelete,
       mapPaint: this.onMapPaint, mapRequest: this.onMapRequest, mapUndo: this.onMapUndo,
-      mapNotesSave: this.onMapNotesSave, featureDelete: this.onFeatureDelete,
+      mapNotesSave: this.onMapNotesSave, featureDelete: this.onFeatureDelete, featureSave: this.onFeatureSave,
       mapExportScene: this.onMapExportScene,
       stashCreate: this.onStashCreate, itemAttune: this.onItemAttune, itemMove: this.onItemMove,
+      lootCreate: this.onLootCreate,
+      itemEdit: this.onItemEdit, itemEditSave: this.onItemEditSave, itemEditCancel: this.onItemEditCancel,
     },
   };
 
@@ -69,13 +79,13 @@ export class TableForgeApp extends HandlebarsApplicationMixin(ApplicationV2) {
   constructor(options = {}) {
     super(options);
     this.tab = "forge";
-    this.forgeState = { type: "NPC", vibes: new Set(), count: 4, cards: [], busy: false, steer: "" };
-    this.tablesState = { selectedId: null, lastRoll: null };
-    this.storyState = { pending: null };
-    this.ideasState = { search: "", type: "", favOnly: false, unusedOnly: false };
-    this.conceptsState = { selectedId: null };
+    this.forgeState = { type: "NPC", vibes: new Set(), count: 4, cards: [], busy: false, steer: "", editingKey: null };
+    this.tablesState = { selectedId: null, lastRoll: null, editing: false };
+    this.storyState = { pending: null, editId: null };
+    this.ideasState = { search: "", type: "", favOnly: false, unusedOnly: false, editId: null };
+    this.conceptsState = { selectedId: null, edgeEditId: null };
     this.mapsState = { selectedId: null, sel: { x: 0, y: 0, w: 1, h: 1 }, paintCode: null, featureId: null, undo: [] };
-    this.lootState = {};
+    this.lootState = { editKey: null };
   }
 
   // ---------- shared helpers ----------
@@ -127,8 +137,10 @@ export class TableForgeApp extends HandlebarsApplicationMixin(ApplicationV2) {
       counts: [1, 3, 4, 6, 8].map((n) => ({ n, active: n === fs.count })),
       steer: fs.steer,
       busy: fs.busy,
-      cards: fs.cards.map((c) => ({ ...c, tagList: String(c.tags ?? "").split(",").map((t) => t.trim()).filter(Boolean) })),
+      cards: fs.cards.map((c) => ({ ...c, editing: c.key === fs.editingKey, tagList: String(c.tags ?? "").split(",").map((t) => t.trim()).filter(Boolean) })),
       hasCards: fs.cards.length > 0,
+      manualTemplate: manualCardTemplate(fs.type),
+      manualTypeLabel: IDEA_TYPES[fs.type].singular,
     };
   }
 
@@ -141,6 +153,8 @@ export class TableForgeApp extends HandlebarsApplicationMixin(ApplicationV2) {
       tables: tables.map((t) => ({ id: t.id, name: t.name, sides: t.sides, count: t.entries.length, active: t.id === ts.selectedId })),
       selTable: sel && {
         ...sel,
+        editing: ts.editing,
+        editDice: DICE.map((n) => ({ n, sel: n === sel.sides })),
         entriesView: sel.entries.map((e) => ({ label: rangeLabel(e.minRoll, e.maxRoll, sel.sides), text: e.text })),
         entriesText: sel.entries.map((e) => e.text).join("\n"),
       },
@@ -158,6 +172,7 @@ export class TableForgeApp extends HandlebarsApplicationMixin(ApplicationV2) {
       actLabel: g.act || "No act",
       beats: g.beats.map((b) => ({
         ...b,
+        editing: b.id === this.storyState.editId,
         globalIndex: beats.findIndex((x) => x.id === b.id),
         statusLabel: BEAT_STATUS[b.status] ?? "Planned",
         statuses: S.BEAT_STATUSES.map((k) => ({ k, label: BEAT_STATUS[k], sel: k === b.status })),
@@ -177,7 +192,13 @@ export class TableForgeApp extends HandlebarsApplicationMixin(ApplicationV2) {
     const f = this.ideasState;
     const filtered = S.filterIdeas(all, { search: f.search, type: f.type, favoritesOnly: f.favOnly, unusedOnly: f.unusedOnly });
     return {
-      ideas: filtered.map((i) => ({ ...i, typeLabel: IDEA_TYPES[i.type]?.label ?? i.type, tagList: String(i.tags ?? "").split(",").map((t) => t.trim()).filter(Boolean) })),
+      ideas: filtered.map((i) => ({
+        ...i,
+        editing: i.id === f.editId,
+        editTypeOptions: Object.entries(IDEA_TYPES).map(([k, v]) => ({ k, label: v.singular, sel: k === i.type })),
+        typeLabel: IDEA_TYPES[i.type]?.label ?? i.type,
+        tagList: String(i.tags ?? "").split(",").map((t) => t.trim()).filter(Boolean),
+      })),
       total: all.length,
       shown: filtered.length,
       filter: { ...f },
@@ -217,7 +238,7 @@ export class TableForgeApp extends HandlebarsApplicationMixin(ApplicationV2) {
     return {
       svg: this._conceptsSvg(graph),
       nodes: graph.nodes,
-      edges: graph.edges.map((e) => ({ ...e, fromLabel: byId.get(e.from)?.label ?? "?", toLabel: byId.get(e.to)?.label ?? "?" })),
+      edges: graph.edges.map((e) => ({ ...e, editing: e.id === this.conceptsState.edgeEditId, fromLabel: byId.get(e.from)?.label ?? "?", toLabel: byId.get(e.to)?.label ?? "?" })),
       selNode,
       hasNodes: graph.nodes.length > 0,
     };
@@ -275,11 +296,17 @@ export class TableForgeApp extends HandlebarsApplicationMixin(ApplicationV2) {
       holders: holders.map((h) => ({
         ...h,
         attunedCount: S.countAttuned(items, h.actorId),
-        items: h.items.map((i) => ({ ...i, rarityStyle: `color:${rarityColor(i.rarity)}` })),
+        items: h.items.map((i) => ({
+          ...i,
+          rarityStyle: `color:${rarityColor(i.rarity)}`,
+          editing: this.lootState.editKey === `${i.actorId}:${i.id}`,
+          editRarities: RARITIES.map((r) => ({ label: r, sel: r === i.rarity })),
+        })),
       })),
       hasStash: holders.some((h) => h.isStash),
       moveTargets: holders.map((h) => ({ actorId: h.actorId, name: h.name })),
       isEmpty: holders.length === 0,
+      rarities: RARITIES,
     };
   }
 
@@ -540,14 +567,55 @@ export class TableForgeApp extends HandlebarsApplicationMixin(ApplicationV2) {
     this.render();
   }
 
+  static async onCardCreate(event, target) {
+    const fs = this.forgeState;
+    const card = manualCard(fs.type, {
+      title: this._val("#tf-manual-title"),
+      body: this._el("#tf-manual-body")?.value ?? "",
+      tags: this._val("#tf-manual-tags"),
+    });
+    fs.cards = [...fs.cards, card];
+    ui.notifications.info(`TableForge: your ${IDEA_TYPES[fs.type].singular} "${card.title}" is on the board — Save to world when you're ready.`);
+    this.render();
+  }
+
+  static async onCardEdit(event, target) {
+    this.forgeState.editingKey = target.dataset.key;
+    this.render();
+  }
+
+  static async onCardEditCancel(event, target) {
+    this.forgeState.editingKey = null;
+    this.render();
+  }
+
+  static async onCardEditSave(event, target) {
+    const fs = this.forgeState;
+    const key = target.dataset.key;
+    const card = fs.cards.find((c) => c.key === key);
+    if (!card) { fs.editingKey = null; this.render(); return; }
+    const wasSaved = Boolean(card.savedName);
+    fs.cards = updateCard(fs.cards, key, {
+      title: this._val("#tf-edit-title"),
+      body: this._el("#tf-edit-body")?.value ?? "",
+      tags: this._val("#tf-edit-tags"),
+    });
+    fs.editingKey = null;
+    if (wasSaved) {
+      ui.notifications.info("TableForge: card edited — its earlier world document is unchanged; Save to world files this version as a new document and bank entry.");
+    }
+    this.render();
+  }
+
   static async onSaveCard(event, target) {
     const fs = this.forgeState;
     const card = fs.cards.find((c) => c.key === target.dataset.key);
     if (!card || card.savedName) return;
-    const doc = fs.type === "MAGIC_ITEM" ? await createItemFromCard(card) : await createJournalFromCard(card);
+    const type = card.type ?? fs.type;
+    const doc = type === "MAGIC_ITEM" ? await createItemFromCard(card) : await createJournalFromCard(card);
     if (!doc) return;
     card.savedName = doc.name;
-    const { ideas } = S.addIdea(getSetting("ideas") ?? [], { type: fs.type, title: card.title, body: card.body, tags: card.tags });
+    const { ideas } = S.addIdea(getSetting("ideas") ?? [], { type, title: card.title, body: card.body, tags: card.tags, isOwn: Boolean(card.isOwn) });
     await setSetting("ideas", ideas);
     ui.notifications.info(`TableForge: saved "${doc.name}" to the world and the Ideas bank.`);
     this.render();
@@ -606,6 +674,36 @@ export class TableForgeApp extends HandlebarsApplicationMixin(ApplicationV2) {
 
   static async onTableSelect(event, target) {
     this.tablesState.selectedId = target.dataset.id;
+    this.tablesState.editing = false;
+    this.render();
+  }
+
+  static async onTableEdit(event, target) {
+    this.tablesState.editing = true;
+    this.render();
+  }
+
+  static async onTableEditCancel(event, target) {
+    this.tablesState.editing = false;
+    this.render();
+  }
+
+  static async onTableEditSave(event, target) {
+    const sel = this._selectedTable();
+    if (!sel) { this.tablesState.editing = false; this.render(); return; }
+    const sides = Number(this._el("#tf-tbl-edit-sides")?.value ?? sel.sides);
+    const updated = S.updateTable(sel, {
+      name: this._val("#tf-tbl-edit-name") || sel.name,
+      sides,
+      description: this._val("#tf-tbl-edit-desc"),
+    });
+    await this._saveTable(updated);
+    this.tablesState.editing = false;
+    if (updated.sides !== sel.sides) {
+      ui.notifications.info(`TableForge: "${updated.name}" is now a d${updated.sides} table — entry ranges were re-split evenly over 1–${updated.sides}${updated.entries.length !== sel.entries.length ? ` and ${sel.entries.length - updated.entries.length} entr${sel.entries.length - updated.entries.length === 1 ? "y" : "ies"} beyond the new die size were dropped, as when saving entries` : ""}. (A native RollTable exported earlier is a copy and is not changed.)`);
+    } else {
+      ui.notifications.info(`TableForge: table "${updated.name}" updated.`);
+    }
     this.render();
   }
 
@@ -655,6 +753,7 @@ export class TableForgeApp extends HandlebarsApplicationMixin(ApplicationV2) {
     if (!sel) return;
     await setSetting("tables", (getSetting("tables") ?? []).filter((t) => t.id !== sel.id));
     this.tablesState.selectedId = null;
+    this.tablesState.editing = false;
     ui.notifications.info(`TableForge: deleted table "${sel.name}".`);
     this.render();
   }
@@ -711,6 +810,28 @@ export class TableForgeApp extends HandlebarsApplicationMixin(ApplicationV2) {
 
   static async onBeatDelete(event, target) {
     await setSetting("beats", S.removeBeat(getSetting("beats") ?? [], target.dataset.id));
+    this.render();
+  }
+
+  static async onBeatEdit(event, target) {
+    this.storyState.editId = target.dataset.id;
+    this.render();
+  }
+
+  static async onBeatEditCancel(event, target) {
+    this.storyState.editId = null;
+    this.render();
+  }
+
+  static async onBeatEditSave(event, target) {
+    const id = target.dataset.id;
+    await setSetting("beats", S.updateBeat(getSetting("beats") ?? [], id, {
+      title: this._val("#tf-beat-edit-title") || "Untitled beat",
+      act: this._val("#tf-beat-edit-act"),
+      summary: this._el("#tf-beat-edit-summary")?.value ?? "",
+    }));
+    this.storyState.editId = null;
+    ui.notifications.info("TableForge: beat updated.");
     this.render();
   }
 
@@ -799,6 +920,30 @@ export class TableForgeApp extends HandlebarsApplicationMixin(ApplicationV2) {
 
   static async onIdeaDelete(event, target) {
     await setSetting("ideas", S.removeIdea(getSetting("ideas") ?? [], target.dataset.id));
+    this.render();
+  }
+
+  static async onIdeaEdit(event, target) {
+    this.ideasState.editId = target.dataset.id;
+    this.render();
+  }
+
+  static async onIdeaEditCancel(event, target) {
+    this.ideasState.editId = null;
+    this.render();
+  }
+
+  static async onIdeaEditSave(event, target) {
+    const id = target.dataset.id;
+    const title = this._val("#tf-idea-edit-title");
+    await setSetting("ideas", S.updateIdea(getSetting("ideas") ?? [], id, {
+      type: this._el("#tf-idea-edit-type")?.value ?? "NOTE",
+      title: title || "Untitled idea",
+      body: this._el("#tf-idea-edit-body")?.value ?? "",
+      tags: this._val("#tf-idea-edit-tags"),
+    }));
+    this.ideasState.editId = null;
+    ui.notifications.info("TableForge: bank entry updated. (A world document already created from it is not changed — create a new one from the edited entry if you need it in the world.)");
     this.render();
   }
 
@@ -896,6 +1041,26 @@ export class TableForgeApp extends HandlebarsApplicationMixin(ApplicationV2) {
     this.render();
   }
 
+  static async onEdgeEdit(event, target) {
+    this.conceptsState.edgeEditId = target.dataset.id;
+    this.render();
+  }
+
+  static async onEdgeEditCancel(event, target) {
+    this.conceptsState.edgeEditId = null;
+    this.render();
+  }
+
+  static async onEdgeEditSave(event, target) {
+    const id = target.dataset.id;
+    await setSetting("concepts", S.updateEdge(getSetting("concepts") ?? { nodes: [], edges: [] }, id, {
+      label: this._val("#tf-edge-edit-label"),
+    }));
+    this.conceptsState.edgeEditId = null;
+    ui.notifications.info("TableForge: link label updated.");
+    this.render();
+  }
+
   // ---------- actions: Maps ----------
 
   _currentMap() {
@@ -982,6 +1147,19 @@ export class TableForgeApp extends HandlebarsApplicationMixin(ApplicationV2) {
     this.render();
   }
 
+  static async onFeatureSave(event, target) {
+    const map = this._currentMap();
+    const feature = map?.features.find((f) => f.id === this.mapsState.featureId) ?? null;
+    if (!map || !feature) return;
+    this._pushMapUndo(map);
+    await this._saveMap(M.updateFeature(map, feature.id, {
+      name: this._val("#tf-feature-name") || feature.name,
+      description: this._el("#tf-feature-desc")?.value ?? "",
+    }));
+    ui.notifications.info("TableForge: feature updated.");
+    this.render();
+  }
+
   static async onFeatureDelete(event, target) {
     const map = this._currentMap();
     if (!map) return;
@@ -1022,6 +1200,49 @@ export class TableForgeApp extends HandlebarsApplicationMixin(ApplicationV2) {
   static async onStashCreate(event, target) {
     const stash = await createStashActor();
     if (stash) ui.notifications.info(`TableForge: party stash "${stash.name}" is ready (GM-only).`);
+    this.render();
+  }
+
+  static async onLootCreate(event, target) {
+    const stash = await createStashActor();
+    if (!stash) return;
+    const data = manualItemData({
+      name: this._val("#tf-loot-name"),
+      rarity: this._el("#tf-loot-rarity")?.value ?? "",
+      charges: this._val("#tf-loot-charges"),
+      requiresAttunement: this._el("#tf-loot-attune")?.checked ?? false,
+      body: this._el("#tf-loot-body")?.value ?? "",
+    }, pickItemType());
+    const [created] = await stash.createEmbeddedDocuments("Item", [data]);
+    ui.notifications.info(`TableForge: "${created?.name ?? data.name}" created in the Party Stash (GM-only).`);
+    this.render();
+  }
+
+  static async onItemEdit(event, target) {
+    const { actor: actorId, id: itemId } = target.dataset;
+    this.lootState.editKey = `${actorId}:${itemId}`;
+    this.render();
+  }
+
+  static async onItemEditCancel(event, target) {
+    this.lootState.editKey = null;
+    this.render();
+  }
+
+  static async onItemEditSave(event, target) {
+    const { actor: actorId, id: itemId } = target.dataset;
+    const item = game.actors.get(actorId)?.items.get(itemId);
+    this.lootState.editKey = null;
+    if (!item) { this.render(); return; }
+    // Name on the document; rarity/charges in the module flags shape
+    // normalizeItem reads back. Ownership is not part of the update, so
+    // the item's GM-only visibility is exactly as it was.
+    await item.update(itemEditData({
+      name: this._val("#tf-loot-edit-name") || item.name,
+      rarity: this._el("#tf-loot-edit-rarity")?.value ?? "",
+      charges: this._val("#tf-loot-edit-charges"),
+    }));
+    ui.notifications.info(`TableForge: "${item.name}" updated.`);
     this.render();
   }
 

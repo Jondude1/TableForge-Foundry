@@ -49,17 +49,39 @@
       <textarea id="tf-flesh-notes" rows="2" placeholder="What you already know — facts the result must keep."></textarea>
     </details>
 
+    <details class="tf-details">
+      <summary>Create a {{manualTypeLabel}} manually — no generation</summary>
+      <label>Title<input id="tf-manual-title" type="text" placeholder="Name it yourself"></label>
+      <label>Details — the same labeled lines a generated card uses
+        <textarea id="tf-manual-body" rows="7">{{manualTemplate}}</textarea>
+      </label>
+      <label>Tags (comma-separated)<input id="tf-manual-tags" type="text"></label>
+      <button type="button" class="tf-btn" data-action="cardCreate">Add my card</button>
+      <p class="tf-dim">Your card lands on the board below, marked as yours — pin it, edit it, and Save to world exactly like a generated one.</p>
+    </details>
+
     {{#if hasCards}}
     <div class="tf-cards">
       {{#each cards}}
       <article class="tf-card {{#if pinned}}pinned{{/if}}">
         <header>
-          <h3>{{title}}</h3>
+          <h3>{{title}}{{#if isOwn}} <span class="tf-pill">Yours</span>{{/if}}</h3>
           <span class="tf-card-actions">
+            <button type="button" class="tf-icon" data-action="cardEdit" data-key="{{key}}" title="Edit this card"><i class="fas fa-pen"></i></button>
             <button type="button" class="tf-icon {{#if pinned}}on{{/if}}" data-action="pinCard" data-key="{{key}}" title="Pin — keep this one when regenerating"><i class="fas fa-thumbtack"></i></button>
             <button type="button" class="tf-icon" data-action="rerollCard" data-key="{{key}}" title="Reroll just this one"><i class="fas fa-dice"></i></button>
           </span>
         </header>
+        {{#if editing}}
+        <label>Title<input id="tf-edit-title" type="text" value="{{title}}"></label>
+        <label>Details<textarea id="tf-edit-body" rows="7">{{body}}</textarea></label>
+        <label>Tags (comma-separated)<input id="tf-edit-tags" type="text" value="{{tags}}"></label>
+        <footer>
+          <button type="button" class="tf-btn sm primary" data-action="cardEditSave" data-key="{{key}}">Save changes</button>
+          <button type="button" class="tf-btn sm" data-action="cardEditCancel">Cancel</button>
+          {{#if savedName}}<span class="tf-dim">This card was saved as “{{savedName}}” — editing clears that so the new version can be saved again; the earlier document is not changed.</span>{{/if}}
+        </footer>
+        {{else}}
         <div class="tf-card-body">{{body}}</div>
         {{#if tagList}}<div class="tf-tags">{{#each tagList}}<span class="tf-pill">#{{this}}</span>{{/each}}</div>{{/if}}
         <footer>
@@ -69,11 +91,12 @@
           <button type="button" class="tf-btn sm" data-action="saveCard" data-key="{{key}}">Save to world</button>
           {{/if}}
         </footer>
+        {{/if}}
       </article>
       {{/each}}
     </div>
     {{else}}
-    <p class="tf-empty">Pick a type, steer it if you like, and hit Generate. Pin the keepers — regenerating replaces only the unpinned cards. Saving a card creates it in the world (GM-only) and files it in the Ideas bank.</p>
+    <p class="tf-empty">Pick a type, steer it if you like, and hit Generate — or create a card manually above, no generation needed. Pin the keepers — regenerating replaces only the unpinned cards. Any card can be edited before saving. Saving a card creates it in the world (GM-only) and files it in the Ideas bank.</p>
     {{/if}}
   </section>
   {{/if}}
@@ -109,15 +132,32 @@
 
       <div class="tf-main">
         {{#if selTable}}
+        {{#if selTable.editing}}
+        <h3>Edit table</h3>
+        <label>Name<input id="tf-tbl-edit-name" type="text" value="{{selTable.name}}"></label>
+        <div class="tf-grid2">
+          <label>Die
+            <select id="tf-tbl-edit-sides">{{#each selTable.editDice}}<option value="{{n}}" {{#if sel}}selected{{/if}}>d{{n}}</option>{{/each}}</select>
+          </label>
+          <label>What it's for<input id="tf-tbl-edit-desc" type="text" value="{{selTable.description}}" placeholder="Optional — guides generation"></label>
+        </div>
+        <p class="tf-dim">Changing the die re-splits the entry ranges evenly over the new die — entries beyond the new die size are dropped, exactly as when saving entries. A native RollTable exported earlier is a separate copy and won't change.</p>
+        <div class="tf-row">
+          <button type="button" class="tf-btn primary" data-action="tableEditSave">Save table</button>
+          <button type="button" class="tf-btn" data-action="tableEditCancel">Cancel</button>
+        </div>
+        {{else}}
         <h3>{{selTable.name}} <span class="tf-dim">d{{selTable.sides}}</span></h3>
         {{#if lastRoll}}
         <p class="tf-lastroll">Last roll: <strong>{{lastRoll.roll}}</strong>{{#if lastRoll.text}} — {{lastRoll.text}}{{/if}}</p>
         {{/if}}
         <div class="tf-row">
           <button type="button" class="tf-btn primary" data-action="tableRoll"><i class="fas fa-dice"></i> Roll</button>
+          <button type="button" class="tf-btn" data-action="tableEdit"><i class="fas fa-pen"></i> Edit table</button>
           <button type="button" class="tf-btn" data-action="tableExport">Create native RollTable</button>
           <button type="button" class="tf-btn danger" data-action="tableDelete">Delete table</button>
         </div>
+        {{/if}}
         <table class="tf-entries">
           <tbody>
             {{#each selTable.entriesView}}<tr><td class="tf-range">{{label}}</td><td>{{text}}</td></tr>{{/each}}
@@ -182,13 +222,26 @@
     {{#each beats}}
     <div class="tf-beat">
       <div class="tf-beat-main">
+        {{#if editing}}
+        <div class="tf-grid2">
+          <label>Title<input id="tf-beat-edit-title" type="text" value="{{title}}"></label>
+          <label>Act<input id="tf-beat-edit-act" type="text" value="{{act}}" placeholder="e.g. Act I"></label>
+        </div>
+        <label>Summary<textarea id="tf-beat-edit-summary" rows="2">{{summary}}</textarea></label>
+        <div class="tf-row">
+          <button type="button" class="tf-btn sm primary" data-action="beatEditSave" data-id="{{id}}">Save changes</button>
+          <button type="button" class="tf-btn sm" data-action="beatEditCancel">Cancel</button>
+        </div>
+        {{else}}
         <strong>{{title}}</strong>
         <select data-beat-status="{{id}}">
           {{#each statuses}}<option value="{{k}}" {{#if sel}}selected{{/if}}>{{label}}</option>{{/each}}
         </select>
         {{#if summary}}<div class="tf-card-body">{{summary}}</div>{{/if}}
+        {{/if}}
       </div>
       <span class="tf-beat-actions">
+        <button type="button" class="tf-icon" data-action="beatEdit" data-id="{{id}}" title="Edit beat"><i class="fas fa-pen"></i></button>
         <button type="button" class="tf-icon" data-action="beatUp" data-id="{{id}}" title="Move up"><i class="fas fa-arrow-up"></i></button>
         <button type="button" class="tf-icon" data-action="beatDown" data-id="{{id}}" title="Move down"><i class="fas fa-arrow-down"></i></button>
         <button type="button" class="tf-icon" data-action="beatGap" data-index="{{globalIndex}}" title="Fill the gap after this beat"><i class="fas fa-diagram-predecessor"></i></button>
@@ -242,10 +295,26 @@
       <header>
         <h3>{{title}} <span class="tf-dim">{{typeLabel}}</span></h3>
         <span class="tf-card-actions">
+          <button type="button" class="tf-icon" data-action="ideaEdit" data-id="{{id}}" title="Edit this entry"><i class="fas fa-pen"></i></button>
           <button type="button" class="tf-icon {{#if favorite}}on{{/if}}" data-action="ideaFav" data-id="{{id}}" title="Favorite"><i class="fas fa-star"></i></button>
           <button type="button" class="tf-icon" data-action="ideaDelete" data-id="{{id}}" title="Delete"><i class="fas fa-trash"></i></button>
         </span>
       </header>
+      {{#if editing}}
+      <div class="tf-grid2">
+        <label>Type
+          <select id="tf-idea-edit-type">{{#each editTypeOptions}}<option value="{{k}}" {{#if sel}}selected{{/if}}>{{label}}</option>{{/each}}</select>
+        </label>
+        <label>Title<input id="tf-idea-edit-title" type="text" value="{{title}}"></label>
+      </div>
+      <label>Body<textarea id="tf-idea-edit-body" rows="3">{{body}}</textarea></label>
+      <label>Tags (comma-separated)<input id="tf-idea-edit-tags" type="text" value="{{tags}}"></label>
+      <footer class="tf-row tf-wrap">
+        <button type="button" class="tf-btn sm primary" data-action="ideaEditSave" data-id="{{id}}">Save changes</button>
+        <button type="button" class="tf-btn sm" data-action="ideaEditCancel">Cancel</button>
+        <span class="tf-dim">Edits the bank entry only — a world document already created from it is not changed.</span>
+      </footer>
+      {{else}}
       <div class="tf-card-body">{{body}}</div>
       {{#if tagList}}<div class="tf-tags">{{#each tagList}}<span class="tf-pill">#{{this}}</span>{{/each}}</div>{{/if}}
       <footer class="tf-row tf-wrap">
@@ -255,6 +324,7 @@
         <button type="button" class="tf-btn sm" data-action="ideaToLoot" data-id="{{id}}">To stash</button>
         <button type="button" class="tf-btn sm" data-action="ideaToJournal" data-id="{{id}}">To journal</button>
       </footer>
+      {{/if}}
     </article>
     {{else}}
     <p class="tf-empty">The bank is empty. Saved Forge cards land here automatically — or add your own above.</p>
@@ -286,7 +356,7 @@
       <button type="button" class="tf-btn" data-action="edgeAdd" {{#unless hasNodes}}disabled{{/unless}}>Link</button>
     </div>
     <ul class="tf-log">
-      {{#each edges}}<li>{{fromLabel}} — <em>{{label}}</em> → {{toLabel}} <button type="button" class="tf-icon" data-action="edgeDelete" data-id="{{id}}"><i class="fas fa-trash"></i></button></li>{{/each}}
+      {{#each edges}}<li>{{fromLabel}} — {{#if editing}}<input id="tf-edge-edit-label" type="text" value="{{label}}" placeholder="secretly funds, rivals…"> <button type="button" class="tf-btn sm primary" data-action="edgeEditSave" data-id="{{id}}">Save</button> <button type="button" class="tf-btn sm" data-action="edgeEditCancel">Cancel</button>{{else}}<em>{{label}}</em> → {{toLabel}} <button type="button" class="tf-icon" data-action="edgeEdit" data-id="{{id}}" title="Edit link label"><i class="fas fa-pen"></i></button> <button type="button" class="tf-icon" data-action="edgeDelete" data-id="{{id}}"><i class="fas fa-trash"></i></button>{{/if}}</li>{{/each}}
     </ul>
   </section>
   {{/if}}
@@ -334,8 +404,12 @@
         {{#if map.selFeature}}
         <div class="tf-feature-card">
           <strong>{{map.selFeature.icon}} {{map.selFeature.name}}</strong> <span class="tf-dim">{{map.selFeature.atLabel}}</span>
-          {{#if map.selFeature.description}}<div class="tf-card-body">{{map.selFeature.description}}</div>{{/if}}
-          <button type="button" class="tf-btn sm danger" data-action="featureDelete" data-id="{{map.selFeature.id}}">Remove feature</button>
+          <label>Name<input id="tf-feature-name" type="text" value="{{map.selFeature.name}}"></label>
+          <label>Description / notes<textarea id="tf-feature-desc" rows="3" placeholder="Read-aloud, details, secrets…">{{map.selFeature.description}}</textarea></label>
+          <div class="tf-row">
+            <button type="button" class="tf-btn sm primary" data-action="featureSave">Save feature</button>
+            <button type="button" class="tf-btn sm danger" data-action="featureDelete" data-id="{{map.selFeature.id}}">Remove feature</button>
+          </div>
         </div>
         {{/if}}
         <details class="tf-details">
@@ -363,6 +437,22 @@
 
   {{#if is_loot}}
   <section class="tf-pane">
+    <details class="tf-details">
+      <summary>Create an item by hand — lands in the party stash</summary>
+      <div class="tf-grid2">
+        <label>Name<input id="tf-loot-name" type="text" placeholder="e.g. Sunspike Dagger"></label>
+        <label>Rarity
+          <select id="tf-loot-rarity"><option value="">—</option>{{#each rarities}}<option value="{{this}}">{{this}}</option>{{/each}}</select>
+        </label>
+      </div>
+      <div class="tf-grid2">
+        <label>Charges<input id="tf-loot-charges" type="text" placeholder="e.g. 3 (blank = none)"></label>
+        <label class="tf-check"><input id="tf-loot-attune" type="checkbox"> Requires attunement</label>
+      </div>
+      <label>Notes / description<textarea id="tf-loot-body" rows="3" placeholder="What it is, what it does, its quirk…"></textarea></label>
+      <button type="button" class="tf-btn" data-action="lootCreate">Create in party stash</button>
+      <p class="tf-dim">Creates the party stash first if you don't have one yet. The item is a real Foundry item on the stash actor (GM-only, like everything TableForge makes).</p>
+    </details>
     {{#unless hasStash}}
     <div class="tf-row">
       <p class="tf-grow">No party stash yet. Create one — a GM-only actor that holds shared loot.</p>
@@ -377,12 +467,27 @@
       <h3>{{name}}{{#if isStash}} <span class="tf-pill">Party stash</span>{{/if}} <span class="tf-dim">Attuned {{attunedCount}}/3</span></h3>
       {{#each items}}
       <div class="tf-loot-row" data-loot-item>
+        {{#if editing}}
+        <span class="tf-grow">
+          <label>Name<input id="tf-loot-edit-name" type="text" value="{{name}}"></label>
+          <span class="tf-grid2">
+            <label>Rarity
+              <select id="tf-loot-edit-rarity"><option value="">—</option>{{#each editRarities}}<option value="{{label}}" {{#if sel}}selected{{/if}}>{{label}}</option>{{/each}}</select>
+            </label>
+            <label>Charges<input id="tf-loot-edit-charges" type="text" value="{{charges}}" placeholder="e.g. 3 (blank = none)"></label>
+          </span>
+        </span>
+        <button type="button" class="tf-btn sm primary" data-action="itemEditSave" data-actor="{{actorId}}" data-id="{{id}}">Save</button>
+        <button type="button" class="tf-btn sm" data-action="itemEditCancel">Cancel</button>
+        {{else}}
         <span class="tf-grow"><strong>{{name}}</strong> {{#if rarity}}<span style="{{rarityStyle}}">{{rarity}}</span>{{/if}}{{#if charges}} <span class="tf-dim">· {{charges}}</span>{{/if}}</span>
+        <button type="button" class="tf-icon" data-action="itemEdit" data-actor="{{actorId}}" data-id="{{id}}" title="Edit name, rarity, charges"><i class="fas fa-pen"></i></button>
         {{#if requiresAttunement}}
         <button type="button" class="tf-btn sm {{#if attuned}}on{{/if}}" data-action="itemAttune" data-actor="{{actorId}}" data-id="{{id}}">{{#if attuned}}Attuned ✓{{else}}Attune{{/if}}</button>
         {{/if}}
         <select>{{#each ../../moveTargets}}<option value="{{actorId}}">{{name}}</option>{{/each}}</select>
         <button type="button" class="tf-btn sm" data-action="itemMove" data-actor="{{actorId}}" data-id="{{id}}">Move</button>
+        {{/if}}
       </div>
       {{else}}
       <p class="tf-dim">Nothing carried.</p>

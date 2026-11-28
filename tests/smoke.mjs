@@ -14,7 +14,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const libDir = join(dirname(fileURLToPath(import.meta.url)), "..", "scripts", "lib");
 const tmp = mkdtempSync(join(tmpdir(), "tf-smoke-"));
-for (const f of ["dice.js", "wordtables.js", "terrains.js", "ai.js", "generators.js", "maps.js", "store.js"]) {
+for (const f of ["dice.js", "wordtables.js", "terrains.js", "ai.js", "generators.js", "maps.js", "store.js", "foundry.js"]) {
   const src = readFileSync(join(libDir, f), "utf8").replace(/(from\s+["']\.\/)([a-z]+)(\.js)(["'])/g, "$1$2.mjs$4");
   writeFileSync(join(tmp, f.replace(/\.js$/, ".mjs")), src);
 }
@@ -33,6 +33,7 @@ const S = await imp("store.mjs");
 const M = await imp("maps.mjs");
 const T = await imp("terrains.mjs");
 const AI = await imp("ai.mjs");
+const F = await imp("foundry.mjs");
 
 // ---------- dice & table math ----------
 section("dice / table math");
@@ -190,6 +191,134 @@ check("4th attunement blocked with reason", S.setAttuned(lootItems, "i4", true).
 check("un-attune always ok", S.setAttuned(lootItems, "i1", false).ok === true);
 const grouped = S.groupLootByHolder([{ ...lootItems[0] }, { ...lootItems[1], actorId: "a2" }]);
 check("groupLootByHolder splits by actor", grouped.get("a1").length === 1 && grouped.get("a2").length === 1);
+
+// ---------- manual forge cards ----------
+section("manual forge cards");
+const npcTemplate = G.manualCardTemplate("NPC");
+check("NPC template scaffolds the card's labeled lines", npcTemplate.includes("Role:") && npcTemplate.includes("Secret:") && npcTemplate.includes("Hook:"));
+const itemTemplate = G.manualCardTemplate("MAGIC_ITEM");
+check("MAGIC_ITEM template scaffolds rarity/attunement lines", itemTemplate.includes("Rarity:") && itemTemplate.includes("Attunement:") && itemTemplate.includes("Properties:"));
+const myNpc = G.manualCard("NPC", { title: "Maren Copperkettle", body: "Role: ferryman\nSecret: rows for the Abbey", tags: "river, night" });
+check("manual NPC card: generated card shape", typeof myNpc.key === "string" && myNpc.title === "Maren Copperkettle" && myNpc.body.includes("ferryman") && myNpc.tags === "river, night" && myNpc.pinned === false);
+check("manual NPC card: marked as the user's own", myNpc.isOwn === true && myNpc.source === "manual" && myNpc.type === "NPC");
+const myItem = G.manualCard("MAGIC_ITEM", { title: "Sunspike Dagger", body: "Rarity: Rare\nProperties: +1, glows near undead", tags: "loot" });
+check("manual MAGIC_ITEM card: shape + own marker", myItem.type === "MAGIC_ITEM" && myItem.isOwn === true && myItem.body.includes("Rarity: Rare"));
+const untitled = G.manualCard("EVENT", {});
+check("manual card with no title gets a type default", untitled.title === "Untitled event" && untitled.isOwn === true);
+
+// ---------- card edit round-trip ----------
+section("card edit");
+const genCard = { ...G.offlineCards("NPC", 1)[0], savedName: "Old Journal" };
+let board = [myNpc, genCard];
+board = G.updateCard(board, myNpc.key, { title: "Maren the Ferryman", body: "Role: ferryman, retired", tags: "river" });
+const edited = board.find((c) => c.key === myNpc.key);
+check("edit changes title/body/tags", edited.title === "Maren the Ferryman" && edited.body === "Role: ferryman, retired" && edited.tags === "river");
+check("edit preserves key, pin and source markers", edited.key === myNpc.key && edited.pinned === false && edited.isOwn === true && edited.source === "manual");
+check("edit leaves other cards untouched", board.find((c) => c.key === genCard.key).title === genCard.title);
+board = G.updateCard(board, genCard.key, { title: "Renamed Generated" });
+const editedGen = board.find((c) => c.key === genCard.key);
+check("editing a saved card clears savedName (world doc no longer matches)", editedGen.title === "Renamed Generated" && editedGen.savedName === undefined);
+check("editing a generated card does not re-mark it as own", editedGen.isOwn === undefined);
+
+// ---------- ideas bank edit (saved Forge items) ----------
+section("ideas bank edit");
+let bank = [];
+({ ideas: bank } = S.addIdea(bank, { type: myItem.type, title: myItem.title, body: myItem.body, tags: myItem.tags, isOwn: Boolean(myItem.isOwn) }));
+const banked = bank[0];
+check("manual card banks with isOwn carried over", banked.isOwn === true && banked.type === "MAGIC_ITEM");
+bank = S.updateIdea(bank, banked.id, { title: "Sunspike Dagger (revised)", body: "Rarity: Very rare", tags: "loot, revised" });
+check("bank edit round-trip: fields updated", bank[0].title === "Sunspike Dagger (revised)" && bank[0].body === "Rarity: Very rare" && bank[0].tags === "loot, revised");
+check("bank edit preserves id and own marker", bank[0].id === banked.id && bank[0].isOwn === true);
+
+// ---------- manual loot item ----------
+section("manual loot item");
+const lootData = F.manualItemData(
+  { name: "Sunspike Dagger", body: "Glows near undead.", rarity: "Rare", charges: "3", requiresAttunement: true },
+  "equipment",
+);
+check("manual loot: name + type via pickItemType path value", lootData.name === "Sunspike Dagger" && lootData.type === "equipment");
+check("manual loot: GM-only ownership default 0", lootData.ownership?.default === 0);
+check("manual loot: flags shape matches ideaToLoot (body/tags/source)", lootData.flags.tableforge.body === "Glows near undead." && lootData.flags.tableforge.tags === "" && typeof lootData.flags.tableforge.source === "string");
+check("manual loot: marked manual, rarity/charges/attunement in flags", lootData.flags.tableforge.source === "manual" && lootData.flags.tableforge.rarity === "Rare" && lootData.flags.tableforge.charges === "3" && lootData.flags.tableforge.requiresAttunement === true && lootData.flags.tableforge.attuned === false);
+check("manual loot: blank name defaults", F.manualItemData({}, "loot").name === "Unnamed item");
+
+// ---------- beat edit round-trip ----------
+section("beat edit");
+let eBeats = [];
+eBeats = S.addBeat(eBeats, { title: "Opening", act: "Act I", summary: "First summary" });
+eBeats = S.addBeat(eBeats, { title: "Complication", act: "Act I", summary: "" });
+eBeats = S.setBeatStatus(eBeats, eBeats[0].id, "IN_PLAY");
+const eBeatId = eBeats[0].id;
+const eBeatsBefore = JSON.stringify(eBeats);
+eBeats = S.updateBeat(eBeats, eBeatId, { title: "Cold Open", act: "Prologue", summary: "Revised summary" });
+check("beat edit: title/act/summary updated in place", eBeats[0].title === "Cold Open" && eBeats[0].act === "Prologue" && eBeats[0].summary === "Revised summary");
+check("beat edit: id, status and order preserved", eBeats[0].id === eBeatId && eBeats[0].status === "IN_PLAY" && eBeats.length === 2 && eBeats[1].title === "Complication");
+check("beat edit: other beats untouched, input array not mutated", eBeats[1].summary === "" && JSON.parse(eBeatsBefore)[0].title === "Opening");
+const regrouped = S.groupBeatsByAct(eBeats);
+check("beat edit: regroups under the new act", regrouped[0].act === "Prologue" && regrouped[0].beats[0].id === eBeatId);
+check("beat edit: partial patch keeps other fields", S.updateBeat(eBeats, eBeatId, { summary: "Only summary" })[0].title === "Cold Open");
+
+// ---------- concept edge label edit round-trip ----------
+section("edge label edit");
+let eGraph = { nodes: [], edges: [] };
+let eNodeA, eNodeB;
+({ graph: eGraph, node: eNodeA } = S.addNode(eGraph, { label: "The Abbey", kind: "faction", x: 10, y: 10 }));
+({ graph: eGraph, node: eNodeB } = S.addNode(eGraph, { label: "Brother Anselm", kind: "person", x: 200, y: 120 }));
+({ graph: eGraph } = S.addEdge(eGraph, { from: eNodeA.id, to: eNodeB.id, label: "funds" }));
+const eEdgeId = eGraph.edges[0].id;
+eGraph = S.updateEdge(eGraph, eEdgeId, { label: "secretly funds" });
+check("edge edit: label updated", eGraph.edges[0].label === "secretly funds");
+check("edge edit: id and endpoints preserved", eGraph.edges[0].id === eEdgeId && eGraph.edges[0].from === eNodeA.id && eGraph.edges[0].to === eNodeB.id);
+check("edge edit: nodes untouched", eGraph.nodes.length === 2 && eGraph.nodes[0].label === "The Abbey");
+check("edge edit: label can be cleared, graph JSON round-trips", S.updateEdge(eGraph, eEdgeId, { label: "" }).edges[0].label === "" && JSON.parse(JSON.stringify(eGraph)).edges[0].label === "secretly funds");
+
+// ---------- map feature edit round-trip ----------
+section("map feature edit");
+const fMap = M.applyMapEdit(M.newMap("Feature Test", 8, 6, "g", 5),
+  M.offlineMapEdit(M.newMap("Feature Test", 8, 6, "g", 5), { x: 0, y: 0, w: 1, h: 1 }, "a lighthouse that takes up 4 squares"));
+const fOrig = fMap.features[0];
+const fEdited = M.updateFeature(fMap, fOrig.id, { name: "The Gull Lighthouse", description: "Read-aloud: A white tower over the rocks.\nSecret: the keeper is a ghost." });
+const fNew = fEdited.features[0];
+check("feature edit: name and description updated", fNew.name === "The Gull Lighthouse" && fNew.description.includes("keeper is a ghost"));
+check("feature edit: id, position and size preserved", fNew.id === fOrig.id && fNew.x === fOrig.x && fNew.y === fOrig.y && fNew.w === 2 && fNew.h === 2);
+check("feature edit: input map not mutated, count unchanged", fMap.features[0].name === fOrig.name && fEdited.features.length === 1);
+check("feature edit: journal html carries the new name/description", M.mapJournalHtml(fEdited).includes("The Gull Lighthouse") && M.mapJournalHtml(fEdited).includes("keeper is a ghost"));
+check("feature edit: blank name keeps the existing one", M.updateFeature(fEdited, fOrig.id, { name: "  " }).features[0].name === "The Gull Lighthouse");
+check("feature edit: description can be cleared", M.updateFeature(fEdited, fOrig.id, { description: "" }).features[0].description === "");
+
+// ---------- table name/die/description edit round-trip ----------
+section("table edit");
+const tblOrig = S.buildTable({ name: "Omens", sides: 20, description: "Portents", texts: ["A", "B", "C", "D"] });
+const tblRenamed = S.updateTable(tblOrig, { name: "Dark Omens", description: "Portents & dreams" });
+check("table edit: name/description updated", tblRenamed.name === "Dark Omens" && tblRenamed.description === "Portents & dreams");
+check("table edit: id, die and entries untouched when die unchanged", tblRenamed.id === tblOrig.id && tblRenamed.sides === 20 && JSON.stringify(tblRenamed.entries) === JSON.stringify(tblOrig.entries));
+check("table edit: input table not mutated", tblOrig.name === "Omens" && tblOrig.description === "Portents");
+const tblUp = S.updateTable(tblOrig, { sides: 100 });
+const upCovered = new Set();
+for (const e of tblUp.entries) for (let n = e.minRoll; n <= e.maxRoll; n++) upCovered.add(n);
+check("table edit: bigger die re-splits ranges contiguously over 1..100, texts kept", tblUp.sides === 100 && tblUp.entries.length === 4 && tblUp.entries.map((e) => e.text).join(",") === "A,B,C,D" && upCovered.size === 100 && tblUp.entries[3].maxRoll === 100);
+let upRollsOk = true;
+for (let i = 0; i < 200; i++) { const { roll, entry } = S.rollOnTable(tblUp); if (!entry || roll < entry.minRoll || roll > entry.maxRoll) upRollsOk = false; }
+check("table edit: rolls still land in their entry after a die change", upRollsOk);
+const tblBig = S.buildTable({ name: "Big", sides: 100, texts: Array.from({ length: 20 }, (_, i) => `E${i + 1}`) });
+const tblDown = S.updateTable(tblBig, { sides: 6 });
+check("table edit: smaller die re-splits over 1..6, entries beyond the die dropped (entry-save convention)", tblDown.entries.length === 6 && tblDown.entries.map((e) => e.text).join(",") === "E1,E2,E3,E4,E5,E6" && tblDown.entries[0].minRoll === 1 && tblDown.entries[5].maxRoll === 6);
+const tblDownFit = S.updateTable(S.buildTable({ name: "Fit", sides: 20, texts: ["a", "b", "c"] }), { sides: 6 });
+check("table edit: smaller die with fewer entries than faces keeps all entries", tblDownFit.entries.length === 3 && tblDownFit.entries[2].maxRoll === 6);
+check("table edit: invalid die values leave die and entries unchanged", S.updateTable(tblOrig, { sides: 0 }).sides === 20 && S.updateTable(tblOrig, { sides: "abc" }).entries === tblOrig.entries);
+
+// ---------- loot item edit (name / rarity / charges) ----------
+section("loot item edit");
+const itemUpd = F.itemEditData({ name: "  Sunspike Dagger +1 ", rarity: "Very rare", charges: " 5 " });
+check("loot edit: name goes on the document, trimmed", itemUpd.name === "Sunspike Dagger +1");
+check("loot edit: rarity/charges addressed in the flags shape normalizeItem reads", itemUpd["flags.tableforge.rarity"] === "Very rare" && itemUpd["flags.tableforge.charges"] === "5");
+const manualFlags = F.manualItemData({ name: "X", rarity: "Rare", charges: "3" }, "equipment").flags.tableforge;
+check("loot edit: flag keys match the manual-create flags shape", Object.keys(manualFlags).includes("rarity") && Object.keys(manualFlags).includes("charges") && "flags.tableforge.rarity" in itemUpd && "flags.tableforge.charges" in itemUpd);
+check("loot edit: update carries no ownership (visibility untouched)", !("ownership" in itemUpd) && Object.keys(itemUpd).length === 3);
+const readBack = { name: itemUpd.name, flags: { tableforge: { rarity: itemUpd["flags.tableforge.rarity"], charges: itemUpd["flags.tableforge.charges"], attuned: false } } };
+check("loot edit: round-trips through the flags shape (name/rarity/charges read back)", readBack.name === "Sunspike Dagger +1" && readBack.flags.tableforge.rarity === "Very rare" && readBack.flags.tableforge.charges === "5");
+const itemCleared = F.itemEditData({ name: "Plain Rock", rarity: "", charges: "" });
+check("loot edit: blank rarity/charges clear the flag values, blank name falls back", itemCleared["flags.tableforge.rarity"] === "" && itemCleared["flags.tableforge.charges"] === "" && F.itemEditData({}).name === "Unnamed item");
 
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exitCode = failed ? 1 : 0;
